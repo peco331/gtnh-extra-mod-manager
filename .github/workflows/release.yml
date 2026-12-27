@@ -41,18 +41,26 @@ jobs:
       - name: 验证成品资源包与光影同步
         run: python scripts/verify_packaged_packs.py dist/gtnh-cli.exe
 
-      - name: 打包 zip
+      - name: 验证成品版本历史与状态命令
+        run: python scripts/verify_packaged_history.py dist/gtnh-cli.exe
+
+      - name: 打包 zip 并生成 SHA256 校验文件
         shell: pwsh
         run: |
+          $zip = "dist/GTNHModManager-${{ github.ref_name }}-win64.zip"
           Compress-Archive -Path "dist/GTNHModManager.exe","dist/gtnh-cli.exe","README.md","CHANGELOG.md" `
-            -DestinationPath "dist/GTNHModManager-${{ github.ref_name }}-win64.zip"
+            -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+          "$hash  $(Split-Path $zip -Leaf)" | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding ascii
 
       - name: 提取本版更新日志
         run: python scripts/release_notes.py ${{ github.ref_name }} dist/release-notes.md
 
       - name: 发布 Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85af677262
         with:
-          files: dist/GTNHModManager-*-win64.zip
+          files: |
+            dist/GTNHModManager-*-win64.zip
+            dist/SHA256SUMS.txt
           body_path: dist/release-notes.md
           generate_release_notes: true
