@@ -12,6 +12,7 @@ from pathlib import Path
 from . import SIDES, SIDE_LABELS, utils
 from . import downloader, installed as installed_mod, scanner, sources
 from . import wiki as wikimod
+from .history import record
 from .sources import Source, UpdateInfo
 from .versions import (VersionParseError, compare, order_key, parse_version,
                        split_mc_mod_version)
@@ -487,6 +488,7 @@ def find_installed_file(cfg, db, side: str, mod_id: str):
     return hits[0] if hits else None
 
 
+@record("清理重复文件")
 def backup_and_remove_extra(cfg, db, side: str, mod_id: str, extra) -> bool:
     """把同mod的冗余jar备份后移除（防双jar冲突）。返回是否成功。"""
     bak_dir = cfg.backup_dir / side / mod_id
@@ -505,6 +507,7 @@ def backup_and_remove_extra(cfg, db, side: str, mod_id: str, extra) -> bool:
         return False
 
 
+@record("清理重复文件", emit="if_empty")
 def cleanup_duplicates(cfg, db, installed, mod_id: str) -> dict:
     """清理某mod在所有端别的重复jar。返回结果dict。
 
@@ -849,6 +852,7 @@ def version_status(current, latest) -> str:
 
 # ---------- 安装 / 更新 ----------
 
+@record("安装 MOD")
 def install_mod(cfg, db, installed, mod_id: str, side: str, *,
                 version: str = None, progress_cb=None, prefetched=None) -> dict:
     """安装 mod 到指定端别。version 指定时安装该版本（否则最新 GTNH 发布，含测试版）。
@@ -975,6 +979,7 @@ def confirm_gtnh_source(db, mod_id: str, confirmed: bool) -> dict:
     return {"action": "confirmed"}
 
 
+@record("绑定下载源")
 def bind_source(db, mod_id: str, url: str) -> dict:
     """把某mod的下载源绑定到指定链接（GitHub仓库/CurseForge页面）。
 
@@ -1066,6 +1071,7 @@ def _cleanup_extras(cfg, db, side: str, mod_id: str, dest: Path,
     return failed
 
 
+@record("更新 MOD")
 def update_mod(cfg, db, installed, mod_id: str, side: str, *,
                version: str = None, progress_cb=None, prefetched=None) -> dict:
     """更新已安装 mod。version 指定时更新到该版本（否则最新 GTNH 发布，含测试版）。
@@ -1190,6 +1196,7 @@ def update_mod(cfg, db, installed, mod_id: str, side: str, *,
     return result
 
 
+@record("批量更新 MOD", emit="if_empty")
 def update_all(cfg, db, installed, *, sides=SIDES, progress_cb=None,
                registry=None) -> list:
     """逐mod更新所有可更新的 mod；单个失败不中断。返回结果列表。
@@ -1236,6 +1243,7 @@ def _toggle_path(path: Path, enable: bool) -> Path:
     return path
 
 
+@record("切换启用状态")
 def set_enabled(cfg, db, installed, mod_id: str, side: str, enabled: bool) -> dict:
     """启用/禁用（.jar ↔ .jar.disabled 重命名）。两端独立。"""
     f = find_installed_file(cfg, db, side, mod_id)
@@ -1255,11 +1263,13 @@ def set_enabled(cfg, db, installed, mod_id: str, side: str, enabled: bool) -> di
     return {"action": "enabled" if enabled else "disabled", "file": new_path.name}
 
 
+@record("切换更新锁定")
 def set_lock(installed, mod_id: str, side: str, locked: bool) -> None:
     """直接设置某端别锁定状态。"""
     installed.set(side, mod_id, locked=locked)
 
 
+@record("排除受管内容", emit="if_empty")
 def exclude_installed(cfg, db, installed, mod_id: str) -> list:
     """把已安装 mod 从受管列表剔除（其 jar 文件名加入忽略列表，两端都剔除）。
 
@@ -1278,6 +1288,7 @@ def exclude_installed(cfg, db, installed, mod_id: str) -> list:
 
 # ---------- 删除 ----------
 
+@record("移除 MOD 至备份")
 def delete_mod(cfg, db, installed, mod_id: str, *, sides: tuple = SIDES) -> dict:
     """删除mod：jar 移入备份目录并加 .deleted 后缀（可恢复），不直接物理删除。
 
@@ -1355,6 +1366,7 @@ def list_backups(cfg) -> dict:
     return out
 
 
+@record("恢复文件备份")
 def restore_backup(cfg, db, installed, side: str, backup_path: Path) -> dict:
     """恢复某个备份 jar 到 mods 目录（当前文件先另存备份）。"""
     folder = cfg.mods_dir(side)
@@ -1393,6 +1405,7 @@ def restore_backup(cfg, db, installed, side: str, backup_path: Path) -> dict:
     return result
 
 
+@record("回滚 MOD", emit="if_empty")
 def rollback_mod(cfg, db, installed, mod_id: str, *, sides: tuple = SIDES) -> list:
     """一键回滚到更新前版本，双端版本保持一致。
 
@@ -1440,6 +1453,7 @@ def rollback_mod(cfg, db, installed, mod_id: str, *, sides: tuple = SIDES) -> li
 
 # ---------- 未受管 ----------
 
+@record("登记受管 MOD")
 def register_unmanaged(cfg, db, side: str, file_name: str, *,
                        name_cn: str = "", side_override: str = "both",
                        source_type: str = "manual", source: dict = None) -> str:
@@ -1460,11 +1474,13 @@ def register_unmanaged(cfg, db, side: str, file_name: str, *,
     return eid
 
 
+@record("关联受管 MOD")
 def associate_unmanaged(db, mod_id: str, alias: str) -> None:
     """把未匹配的 jar 文件名前缀关联到已有条目（记住映射）。"""
     db.add_alias(mod_id, alias)
 
 
+@record("排除文件")
 def ignore_unmanaged(cfg, file_name: str) -> None:
     """忽略某个未受管文件（不再提示），并用新文件名替换同模组的旧版本忽略项。"""
     ignored = list(cfg.data.get("ignored_files") or [])
@@ -1477,6 +1493,7 @@ def ignore_unmanaged(cfg, file_name: str) -> None:
     cfg.save()
 
 
+@record("恢复排除文件")
 def unignore(cfg, file_name: str) -> None:
     """恢复显示被忽略的文件，并同时清理共享同一模组名的历史旧版本忽略项。"""
     ignored = list(cfg.data.get("ignored_files") or [])

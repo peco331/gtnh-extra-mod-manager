@@ -27,6 +27,7 @@ from pathlib import Path
 
 from . import net, utils, versions
 from .packs_wiki import KIND_RESOURCE, KIND_SHADER, KIND_LABELS
+from .history import record
 
 # ---- 包类型 ----
 DIR_NAMES = {KIND_RESOURCE: "resourcepacks", KIND_SHADER: "shaderpacks"}
@@ -1136,6 +1137,7 @@ def source_kind(url: str) -> str:
     return "manual"
 
 
+@record("绑定资源包下载源")
 def set_download_source(db: PacksDB, pack_id: str, url: str, *,
                         asset_regex: str | None = None) -> dict:
     """把条目绑定到用户指定的下载源（覆盖 wiki 上的链接）。
@@ -1336,6 +1338,7 @@ def list_backups(cfg, kind: str | None = None) -> list:
     return out
 
 
+@record("恢复资源包备份")
 def restore_backup(cfg, record: dict, target_dir: Path) -> Path:
     """先暂存完整副本并备份当前内容，再原子恢复；失败保留当前文件。"""
     src = Path(record["path"])
@@ -1552,6 +1555,7 @@ def plan_install(cfg, db: PacksDB, entries: list, *, results: dict | None = None
     return plans
 
 
+@record("安装资源包与光影")
 def apply_install(cfg, db: PacksDB, entry: dict, asset, *, progress_cb=None,
                   target_dir: Path | None = None) -> tuple[bool, str]:
     """执行一个条目的安装/更新，并写回安装记录。返回 (成功, 说明)。"""
@@ -1580,6 +1584,10 @@ def apply_install(cfg, db: PacksDB, entry: dict, asset, *, progress_cb=None,
             old.unlink()
         except OSError:
             leftover = f'旧文件 {old.name} 被占用，请关闭游戏后移除重复包'
+            service = getattr(cfg, "_history", None)
+            if service is not None:
+                service.event("移除旧资源包", {"action": "skipped", "leftover": [old.name]},
+                              item_id=entry["id"], side="client")
     info = entry.get("_last_install") or {}
     db.set_installed(kind, entry["id"], {
         "file_name": info.get("file_name") or dest.name,
@@ -1680,6 +1688,7 @@ def _entry_paths(cfg, db, kind, pack_id):
     return paths
 
 
+@record("切换资源包启用状态")
 def set_enabled(cfg, db, kind, pack_id, enabled):
     """通过 .disabled 重命名改变文件可用性，不修改游戏内的选择配置。"""
     paths = _entry_paths(cfg, db, kind, pack_id)
@@ -1703,6 +1712,7 @@ def set_enabled(cfg, db, kind, pack_id, enabled):
     utils.append_log(cfg.data_dir, f"{'启用' if enabled else '禁用'}包文件 {target.name}")
 
 
+@record("切换资源包更新锁定")
 def set_locked(db, kind, pack_id, locked):
     entry = db.get(pack_id)
     if not entry or entry.get('kind') != kind or entry.get('local'):
@@ -1712,6 +1722,7 @@ def set_locked(db, kind, pack_id, locked):
     db.set_installed(kind, pack_id, {'locked': bool(locked)})
 
 
+@record("卸载资源包与光影")
 def uninstall_pack(cfg, db, kind, pack_id):
     """只卸载已登记的准确文件；完整备份成功后再移除文件或解压目录。"""
     paths = _entry_paths(cfg, db, kind, pack_id)
@@ -1734,6 +1745,7 @@ def uninstall_pack(cfg, db, kind, pack_id):
     return backups
 
 
+@record("恢复资源包备份", emit="if_empty")
 def restore_installed_backup(cfg, db, record):
     """恢复旧版本时一并备份并移除当前版本，避免新旧 ZIP 同时留在安装目录。"""
     kind = next((k for k, name in DIR_NAMES.items() if record.get('kind') in (k, name)), None)

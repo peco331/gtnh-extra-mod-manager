@@ -5,6 +5,7 @@
 
 已安装页：一个 mod 一行，安装端别分三类（双端/仅客户端/仅服务端）。
 """
+import contextlib
 import ctypes
 import json
 import math
@@ -31,6 +32,8 @@ from .packs_gui import PacksGuiMixin
 from .config import Config
 from .db import ModsDB
 from .installed import InstalledDB
+from . import history as historymod
+from .history_view import HistoryView
 from .packs import PacksDB
 from .targets import source_confirmation_state
 
@@ -70,6 +73,7 @@ class GuiApp(PacksGuiMixin):
         self.packs = PacksDB(data_dir / "packs_db.json")
         # 启动维护：校正已安装记录、清理积压备份、清扫孤儿临时文件
         updater.startup_maintenance(self.cfg, self.db, self.installed)
+        self.history = historymod.attach(self.cfg, self.db, self.installed, self.packs)
         self.queue: queue.Queue = queue.Queue()
         self.busy = False
         self._active_jobs = 0
@@ -175,8 +179,11 @@ class GuiApp(PacksGuiMixin):
             if getattr(self, attr, None):
                 self.root.after_cancel(getattr(self, attr))
         try:
-            for t in (self.inst_tree, self.add_tree, self.um_tree, self.cust_tree, self.pack_tree,
-                      self.pack_inst_tree, self.pack_um_tree, self.pack_custom_tree):
+            trees = [self.inst_tree, self.add_tree, self.um_tree, self.cust_tree, self.pack_tree,
+                     self.pack_inst_tree, self.pack_um_tree, self.pack_custom_tree]
+            if getattr(self, "history_view", None) is not None:
+                trees.append(self.history_view.tree)
+            for t in trees:
                 self._persist_view(t)
             self.cfg.data["window_geometry"] = self.root.geometry()
             self.cfg.save()
@@ -222,7 +229,7 @@ class GuiApp(PacksGuiMixin):
         self._merged_cache = None
         (self.refresh_installed, self.refresh_addable,
          self.refresh_unmanaged, self.refresh_custom,
-         self.refresh_packs, lambda: None)[self.nb.index("current")]()
+         self.refresh_packs, lambda: None, self.history_view.refresh)[self.nb.index("current")]()
 
     # ---------- UI 构建 ----------
     def _build_ui(self):
@@ -254,6 +261,9 @@ class GuiApp(PacksGuiMixin):
         tab6 = ttk.Frame(self.nb)
         self.nb.add(tab6, text="设置")
         self._build_settings_tab(tab6)
+        tab7 = ttk.Frame(self.nb)
+        self.nb.add(tab7, text="版本历史")
+        self.history_view = HistoryView(self, tab7)
 
         bottom = ttk.Frame(main_pane)
         main_pane.add(bottom, stretch="never", minsize=56)
@@ -1446,6 +1456,8 @@ class GuiApp(PacksGuiMixin):
             b.configure(state=state)
         self._sync_update_button()
         self._sync_pack_update_buttons()
+        if getattr(self, "history_view", None) is not None:
+            self.history_view.sync_buttons()
         if busy:
             self.progress.configure(mode="indeterminate")
             self.progress.start(12)
@@ -1515,7 +1527,7 @@ class GuiApp(PacksGuiMixin):
         idx = self.nb.index("current")
         (self.refresh_installed, self.refresh_addable,
          self.refresh_unmanaged, self.refresh_custom,
-         self.refresh_packs, lambda: None)[idx]()
+         self.refresh_packs, lambda: None, self.history_view.refresh)[idx]()
 
     def _poll_queue(self):
         if self._closing:
@@ -1933,6 +1945,9 @@ class GuiApp(PacksGuiMixin):
                     if reason:
                         fail_count += 1
                         self.queue.put(('log', f'[错误] {reason}'))
+                        if getattr(self, "history", None) is not None:
+                            self.history.event("安装资源包与光影", {"action": "error"},
+                                               item_id=p.pack_id, side="client")
                         continue
                 asset = p.asset
                 if asset is None and results.get(p.pack_id):
@@ -1940,6 +1955,9 @@ class GuiApp(PacksGuiMixin):
                 if asset is None:
                     fail_count += 1
                     self.queue.put(("log", f"[错误] {p.name}: 无法确定下载资产", None))
+                    if getattr(self, "history", None) is not None:
+                        self.history.event("安装资源包与光影", {"action": "error"},
+                                           item_id=p.pack_id, side="client")
                     continue
                 self.queue.put(("log", f"正在下载 {p.name} ...", None))
                 ok, msg = packmod.apply_install(
@@ -1968,7 +1986,7 @@ class GuiApp(PacksGuiMixin):
                                        f"成功 {res['ok']} 个，失败 {res['fail']} 个；"
                                        "详见日志区。")
 
-        self._run_async(work, done)
+        self._run_async(historymod.job(self, work, "批量安装资源包与光影"), done)
 
     def open_pack_page(self):
         sel = self._selected_packs()
@@ -2664,7 +2682,7 @@ class GuiApp(PacksGuiMixin):
         def done(rs):
             self._update_results.extend(rs or [])
             self._process_next_update()
-        self._run_async(job, on_done=done)
+        self._run_async(historymod.job(self, job, "更新所选 MOD"), on_done=done)
 
     def _finish_updates(self):
         self._on_update_done(self._update_results)
@@ -2762,6 +2780,10 @@ class GuiApp(PacksGuiMixin):
             for p in plan:
                 if p["action"] != "update":
                     for side in p["sides"]:
+                        if getattr(self, "history", None) is not None and p["action"] in (
+                                "error", "manual", "manual_downgrade"):
+                            self.history.event("应用检查出的更新", {"action": p["action"]},
+                                               item_id=p["mod_id"], side=side)
                         results.append({"action": p["action"], "side": side,
                                         "mod_id": p["mod_id"], "name": p["name"],
                                         "note": p.get("note"), "error": p.get("note")})
@@ -2784,7 +2806,7 @@ class GuiApp(PacksGuiMixin):
                     results.append(r)
             return results
 
-        self._run_async(job, on_done=lambda rs: self._on_update_done(rs or []))
+        self._run_async(historymod.job(self, job, "应用检查出的更新"), on_done=lambda rs: self._on_update_done(rs or []))
 
     def _offer_open_download_page(self, entry):
         """manual 源的引导闭环：询问是否打开下载页（对齐 CLI）。"""
@@ -2931,7 +2953,7 @@ class GuiApp(PacksGuiMixin):
                 elif r["action"] != "unchanged":
                     self._log(f"[错误] {SIDE_LABELS[side]} {name}: {r.get('error')}")
             self.refresh_installed()
-        self._run_async(job, on_done=done)
+        self._run_async(historymod.job(self, job, "批量切换启用状态"), on_done=done)
 
     def toggle_one_side(self, m, side, enable):
         """按端别单独启用/禁用（双端安装的mod）。"""
@@ -2975,7 +2997,7 @@ class GuiApp(PacksGuiMixin):
             for name, new in out:
                 self._log(f"{name}: 已{'锁定' if new else '解锁'}（两端同步）")
             self.refresh_installed()
-        self._run_async(job, on_done=done)
+        self._run_async(historymod.job(self, job, "批量切换更新锁定"), on_done=done)
 
     def exclude_selected(self):
         sel = self._selected_inst()
@@ -3000,7 +3022,7 @@ class GuiApp(PacksGuiMixin):
             for name, files in out:
                 self._log(f"已剔除 {name}: {', '.join(files) or '无文件'}")
             self.refresh_all()
-        self._run_async(job, on_done=done)
+        self._run_async(historymod.job(self, job, "批量排除受管内容"), on_done=done)
 
     def delete_selected(self):
         sel = self._selected_inst()
@@ -3032,7 +3054,7 @@ class GuiApp(PacksGuiMixin):
                 if r.get("error"):
                     self._log(f"[错误] 删除 {name}: {r['error']}")
             self.refresh_all()
-        self._run_async(job, on_done=done)
+        self._run_async(historymod.job(self, job, "批量移除 MOD 至备份"), on_done=done)
 
     def open_link_selected(self):
         sel = self._selected_inst()
@@ -3471,7 +3493,7 @@ class GuiApp(PacksGuiMixin):
                 else:
                     self._log(f"[错误] {label} {r['name']}: {r.get('error')}")
             self.refresh_all()
-        self._run_async(job, on_done=done)
+        self._run_async(historymod.job(self, job, "回滚所选 MOD"), on_done=done)
 
     def _add_menu(self, menu, iid):
         e = self.add_rows.get(iid)
@@ -3549,7 +3571,7 @@ class GuiApp(PacksGuiMixin):
                     out.append({"action": "skip", "name": e["name_en"] or e["id"], "note": note})
             return out
 
-        self._run_async(job, on_done=self._on_install_batch_done)
+        self._run_async(historymod.job(self, job, "批量安装 MOD"), on_done=self._on_install_batch_done)
 
     def _confirm_gtnh_source(self, entry):
         if not self._check_not_busy():
@@ -3947,7 +3969,7 @@ class GuiApp(PacksGuiMixin):
                 r["side"], r["name"] = side, e["name_en"] or e["id"]
                 out.append(r)
             return out
-        self._run_async(job, on_done=self._on_install_batch_done)
+        self._run_async(historymod.job(self, job, "安装 MOD"), on_done=self._on_install_batch_done)
 
     def _on_install_batch_done(self, rs):
         self._set_busy(False)
@@ -4330,9 +4352,12 @@ class GuiApp(PacksGuiMixin):
         if not messagebox.askyesno("确认", f"忽略全部 {total} 个未受管文件？\n"
                                    "（GTNH核心mod建议忽略；可在「恢复已排除文件」中恢复显示）"):
             return
-        for side in SIDES:
-            for f in rows[side]:
-                updater.ignore_unmanaged(self.cfg, f.file_name)
+        service = getattr(self, "history", None)
+        ctx = service.operation("批量排除文件") if service is not None else contextlib.nullcontext()
+        with ctx:
+            for side in SIDES:
+                for f in rows[side]:
+                    updater.ignore_unmanaged(self.cfg, f.file_name)
         self._log(f"已忽略全部 {total} 个未受管文件")
         self.refresh_unmanaged()
 
@@ -4393,8 +4418,11 @@ class GuiApp(PacksGuiMixin):
             if not idx:
                 return
             e = shown[idx[0]]
-            for side, f in sel:
-                updater.associate_unmanaged(self.db, e["id"], f.name_part or f.file_name)
+            service = getattr(self, "history", None)
+            ctx = service.operation("关联受管 MOD") if service is not None else contextlib.nullcontext()
+            with ctx:
+                for side, f in sel:
+                    updater.associate_unmanaged(self.db, e["id"], f.name_part or f.file_name)
             self._log(f"已关联到 {e['name_en'] or e['id']}，重新扫描后生效")
             top.destroy()
             self.refresh_unmanaged()
@@ -4414,9 +4442,12 @@ class GuiApp(PacksGuiMixin):
                 "注册 " + str(len(sel)) + " 个文件为自定义源？"
                 "（端别默认双端，之后可在「自定义源」页修改）" + chr(10) + names):
             return
-        for side, f in sel:
-            eid = updater.register_unmanaged(self.cfg, self.db, side, f.file_name)
-            self._log(f"已注册为自定义mod: {eid}（端别默认为双端，可在「自定义源」页修改）")
+        service = getattr(self, "history", None)
+        ctx = service.operation("登记受管 MOD") if service is not None else contextlib.nullcontext()
+        with ctx:
+            for side, f in sel:
+                eid = updater.register_unmanaged(self.cfg, self.db, side, f.file_name)
+                self._log(f"已注册为自定义mod: {eid}（端别默认为双端，可在「自定义源」页修改）")
         self.refresh_unmanaged()
         self.refresh_custom()
 
@@ -4425,9 +4456,12 @@ class GuiApp(PacksGuiMixin):
         if not sel:
             messagebox.showinfo("提示", "请先选中文件")
             return
-        for side, f in sel:
-            updater.ignore_unmanaged(self.cfg, f.file_name)
-            self._log(f"已忽略 {f.file_name}")
+        service = getattr(self, "history", None)
+        ctx = service.operation("排除文件") if service is not None else contextlib.nullcontext()
+        with ctx:
+            for side, f in sel:
+                updater.ignore_unmanaged(self.cfg, f.file_name)
+                self._log(f"已忽略 {f.file_name}")
         self.refresh_unmanaged()
 
     def restore_ignored(self):
@@ -4445,9 +4479,12 @@ class GuiApp(PacksGuiMixin):
             lb.insert("end", name)
 
         def ok():
-            for idx in lb.curselection():
-                updater.unignore(self.cfg, ignored[idx])
-                self._log(f"已恢复显示: {ignored[idx]}")
+            service = getattr(self, "history", None)
+            ctx = service.operation("恢复排除文件") if service is not None else contextlib.nullcontext()
+            with ctx:
+                for idx in lb.curselection():
+                    updater.unignore(self.cfg, ignored[idx])
+                    self._log(f"已恢复显示: {ignored[idx]}")
             top.destroy()
             self.refresh_all()
         ttk.Button(top, text="恢复选中文件（重新显示）", command=ok).pack(pady=4)

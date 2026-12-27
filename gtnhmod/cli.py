@@ -6,7 +6,10 @@
   py -m gtnhmod cli --update-all  非交互：更新全部可更新的mod
   py -m gtnhmod cli --packs-check    非交互：检查资源包/光影更新
   py -m gtnhmod cli --packs-update   非交互：安装/更新已安装的资源包与光影
+  py -m gtnhmod cli --status         非交互：查看受管内容状态与本地改动
+  py -m gtnhmod cli --history        非交互：查看操作历史与版本清单
 """
+import contextlib
 import os
 import math
 import re
@@ -21,6 +24,7 @@ from . import wiki as wikimod
 from .config import Config
 from .db import ModsDB
 from .installed import InstalledDB
+from . import history as historymod
 from .packs import PacksDB
 from .targets import source_confirmation_state
 from .ui import ConsoleUI
@@ -52,6 +56,7 @@ class CliApp:
         self.packs = PacksDB(data_dir / "packs_db.json")
         # 启动维护：校正已安装记录、清理积压备份、清扫孤儿临时文件
         updater.startup_maintenance(self.cfg, self.db, self.installed)
+        self.history = historymod.attach(self.cfg, self.db, self.installed, self.packs)
         self.ui = ConsoleUI()
 
     # ---------- 菜单入口 ----------
@@ -73,7 +78,7 @@ class CliApp:
         menu = [
             "刷新Wiki数据", "可添加MOD列表", "已安装MOD", "检查更新", "更新MOD",
             "启用/禁用MOD", "未受管MOD", "自定义源管理", "备份管理", "设置",
-            "资源包与光影", "退出",
+            "资源包与光影", "版本历史与本地改动", "退出",
         ]
         while True:
             print()
@@ -85,18 +90,37 @@ class CliApp:
             idx = self.ui.choose("请选择功能:", menu, allow_cancel=False)
             if idx is None:
                 return  # EOF/中断 → 退出
-            if idx == 11:
+            if idx == 12:
                 return
             try:
                 (self.do_refresh_wiki, self.do_list_addable, self.do_installed,
                  self.do_check, self.do_update_menu, self.do_toggle_menu,
                  self.do_unmanaged, self.do_custom_sources, self.do_backups,
-                 self.do_settings, self.do_packs)[idx]()
+                 self.do_settings, self.do_packs, self.do_history)[idx]()
             except KeyboardInterrupt:
                 print()
                 continue
             except Exception as e:
                 self.ui.error(f"操作失败: {e}")
+
+    def do_history(self, *, interactive: bool = True) -> int:
+        try:
+            snapshot = self.history.status()
+        except historymod.HistoryError as e:
+            self.ui.error(str(e))
+            return 1
+        print(historymod.format_history_report(self.history, snapshot))
+        current, delta = snapshot["current"], snapshot["delta"]
+        if (interactive and historymod.has_changes(delta)
+                and not current["issues"] and current["roots"]):
+            if self.ui.confirm("将上述当前状态记录为新基准？（仅更新记录，不修改文件）"):
+                try:
+                    if self.history.accept_current(expected=historymod._hash(current)):
+                        self.ui.ok("已记录新基准。")
+                except historymod.HistoryError as e:
+                    self.ui.error(str(e))
+                    return 1
+        return 0
 
     # ---------- 1 刷新wiki ----------
     def do_refresh_wiki(self):
@@ -316,13 +340,16 @@ class CliApp:
                                + f" 到 {side_txt}（按端别标注自动判断）?"):
             return
         self.ui.info("正在下载...")
-        for side in sides:
-            r = updater.install_mod(self.cfg, self.db, self.installed, entry["id"], side,
-                                    version=version, prefetched=(options, verr))
-            self._print_install_result(r, side)
-            if r["action"] in ("installed",):
-                if r.get("body"):
-                    self.ui.info(f"更新日志:\n{r['body'][:600]}")
+        service = getattr(self, "history", None)
+        ctx = service.operation("安装 MOD") if service is not None else contextlib.nullcontext()
+        with ctx:
+            for side in sides:
+                r = updater.install_mod(self.cfg, self.db, self.installed, entry["id"], side,
+                                        version=version, prefetched=(options, verr))
+                self._print_install_result(r, side)
+                if r["action"] in ("installed",):
+                    if r.get("body"):
+                        self.ui.info(f"更新日志:\n{r['body'][:600]}")
 
     def _print_install_result(self, r, side):
         if r.get("warning"):
@@ -396,12 +423,15 @@ class CliApp:
                                                   f"选择要更新到的版本（{m['name_en']}）")
                 if version is None:
                     return
-            for side in m["sides"]:
-                self.ui.info(f"更新 {SIDE_LABELS[side]} {m['name_en']} 到 "
-                             + (f"{utils.vlabel(version)}" if version else "最新") + "...")
-                r = updater.update_mod(self.cfg, self.db, self.installed, m["mod_id"], side,
-                                       version=version, prefetched=(options, verr))
-                self._print_update_result(r, side, m["name_en"])
+            service = getattr(self, "history", None)
+            ctx = service.operation("更新 MOD") if service is not None else contextlib.nullcontext()
+            with ctx:
+                for side in m["sides"]:
+                    self.ui.info(f"更新 {SIDE_LABELS[side]} {m['name_en']} 到 "
+                                 + (f"{utils.vlabel(version)}" if version else "最新") + "...")
+                    r = updater.update_mod(self.cfg, self.db, self.installed, m["mod_id"], side,
+                                           version=version, prefetched=(options, verr))
+                    self._print_update_result(r, side, m["name_en"])
         elif a == 1:
             side_opts = [s for s in SIDES if s in m["sides"]]
             if not side_opts:
@@ -424,8 +454,11 @@ class CliApp:
                 self.ui.error(r.get("error") or "操作失败")
         elif a == 2:
             new = not m["locked"]
-            for side in m["sides"]:
-                updater.set_lock(self.installed, m["mod_id"], side, new)
+            service = getattr(self, "history", None)
+            ctx = service.operation("切换更新锁定") if service is not None else contextlib.nullcontext()
+            with ctx:
+                for side in m["sides"]:
+                    updater.set_lock(self.installed, m["mod_id"], side, new)
             self.ui.ok(f"{m['name_en']}: 已{'锁定' if new else '解锁'}（所有已装端别）")
         elif a == 3:
             if self.ui.confirm(f"把 {m['name_en']} 从受管列表剔除？\n"
@@ -964,6 +997,7 @@ class CliApp:
         首次安装请在「浏览/安装条目」里逐项选择；这里绝不能拿 wiki 全量
         ``installable()`` 当安装清单——那会把上游所有可自动下载的包全部拉下来。
         """
+        all_entries = []
         for kind in packmod.DIR_NAMES:
             label = packwiki.KIND_LABELS.get(kind, kind)
             folder = packmod.resolve_pack_dir(self.cfg, kind)
@@ -972,17 +1006,20 @@ class CliApp:
                 continue
             packmod.reconcile_installed(self.cfg, self.packs, kinds=[kind])
             inst = self.packs.installed(kind)
-            entries = [e for e in self.packs.installable(kind) if e["id"] in inst]
-            if not entries:
-                continue
-            self._packs_install(entries, kind=kind)
-
-    def _packs_install(self, entries, kind=None):
-        kind = kind or (entries[0].get("kind") if entries else None)
-        if kind and packmod.resolve_pack_dir(self.cfg, kind) is None:
-            self.ui.error(f"未确定 {packmod.DIR_NAMES[kind]} 目录。"
-                          "请在设置中填写客户端实例目录，或在设置里直接指定该文件夹")
+            all_entries.extend(e for e in self.packs.installable(kind) if e["id"] in inst)
+        if not all_entries:
+            self.ui.info("没有已安装的资源包或光影条目")
             return
+        self._packs_install(all_entries, label="批量更新资源包与光影")
+
+    def _packs_install(self, entries, kind=None, *, label=None):
+        kinds = [kind] if kind else list(dict.fromkeys(
+            e.get("kind") for e in entries if e.get("kind") in packmod.DIR_NAMES))
+        for k in kinds:
+            if packmod.resolve_pack_dir(self.cfg, k) is None:
+                self.ui.error(f"未确定 {packmod.DIR_NAMES[k]} 目录。"
+                              "请在设置中填写客户端实例目录，或在设置里直接指定该文件夹")
+                return
         try:
             plans = packmod.plan_install(
                 self.cfg, self.packs, entries,
@@ -1007,24 +1044,45 @@ class CliApp:
                   f" → {p.version or '未知版本'}（{p.file_name or ''}）")
         if not self.ui.confirm(f"确认执行以上 {len(todo)} 项？（旧文件自动备份）"):
             return
+        batch_label = label or ("批量安装资源包与光影" if len(todo) > 1 else "安装资源包与光影")
+        service = getattr(self, "history", None)
+        ctx = service.operation(batch_label) if service is not None else contextlib.nullcontext()
         ok_n = fail_n = 0
-        for p in todo:
-            entry = self.packs.get(p.pack_id)
-            if not entry:
-                continue
-            asset = p.asset or packmod.pick_asset(
-                packmod.list_assets(self.cfg, entry), entry)
-            if asset is None:
-                fail_n += 1
-                self.ui.error(f"失败 {p.name}: 无法确定下载资产（可用「选择下载源」绑定）")
-                continue
-            good, msg = packmod.apply_install(self.cfg, self.packs, entry, asset)
-            if good:
-                ok_n += 1
-                self.ui.ok(f"{p.name}: {msg}")
-            else:
-                fail_n += 1
-                self.ui.error(f"{p.name}: {msg}")
+        with ctx as op:
+            for p in plans:
+                if service is not None and p.action == "manual":
+                    service.event("更新资源包与光影", {"action": "manual"},
+                                  item_id=p.pack_id, side="client")
+                elif service is not None and p.action == "error":
+                    service.event("查询资源包与光影", {"action": "error"},
+                                  item_id=p.pack_id, side="client")
+            for p in todo:
+                entry = self.packs.get(p.pack_id)
+                if not entry:
+                    continue
+                asset = p.asset or packmod.pick_asset(
+                    packmod.list_assets(self.cfg, entry), entry)
+                if asset is None:
+                    fail_n += 1
+                    self.ui.error(f"失败 {p.name}: 无法确定下载资产（可用「选择下载源」绑定）")
+                    if service is not None:
+                        service.event("安装资源包与光影", {"action": "error"},
+                                      item_id=p.pack_id, side="client")
+                    continue
+                before_events = len(op["events"]) if op is not None else 0
+                try:
+                    good, msg = packmod.apply_install(self.cfg, self.packs, entry, asset)
+                except Exception as e:
+                    good, msg = False, f"安装失败: {e}"
+                if service is not None and op is not None and len(op["events"]) == before_events:
+                    service.event("安装资源包与光影", (good, msg),
+                                  item_id=p.pack_id, side="client")
+                if good:
+                    ok_n += 1
+                    self.ui.ok(f"{p.name}: {msg}")
+                else:
+                    fail_n += 1
+                    self.ui.error(f"{p.name}: {msg}")
         self.ui.info(f"完成：成功 {ok_n} 个，失败 {fail_n} 个")
 
     # ---------- 10 设置 ----------
@@ -1209,6 +1267,8 @@ def run(argv=None):
     argv = list(argv or sys.argv[1:])
     data_dir = utils.resolve_data_dir()
     app = CliApp(data_dir)
+    if "--history" in argv or "--status" in argv:
+        return run_history(app)
     if "--check" in argv:
         return run_check(app)
     if "--update-all" in argv:
@@ -1252,6 +1312,11 @@ def run_packs_check(app) -> int:
     return rc
 
 
+def run_history(app) -> int:
+    """非交互：输出受管内容状态、本地改动与操作历史。"""
+    return app.do_history(interactive=False)
+
+
 def run_packs_update(app) -> int:
     """非交互：安装/更新全部**已安装**且可自动下载的资源包与光影（有失败项返回非0）。
 
@@ -1260,50 +1325,73 @@ def run_packs_update(app) -> int:
     """
     print("GTNH 资源包与光影安装/更新...")
     n_ok = n_fail = n_manual = 0
-    for kind in packmod.DIR_NAMES:
-        label = packwiki.KIND_LABELS.get(kind, kind)
-        packmod.reconcile_installed(app.cfg, app.packs, kinds=[kind])
-        if packmod.resolve_pack_dir(app.cfg, kind) is None:
-            print(f"[{label}] 未设置 {packmod.DIR_NAMES[kind]} 目录，已跳过"
-                  "（请在设置中填写客户端实例目录）")
-            continue
-        inst = app.packs.installed(kind)
-        entries = [e for e in app.packs.installable(kind) if e["id"] in inst]
-        if not entries:
-            print(f"[{label}] 没有已安装条目（首次安装请在交互菜单/GUI 里逐项选择）")
-            continue
-        try:
-            plans = packmod.plan_install(app.cfg, app.packs, entries)
-        except Exception as e:
-            print(f"[{label}] 查询失败: {e}")
-            n_fail += 1
-            continue
-        for p in plans:
-            if p.action in ("install", "update"):
-                entry = app.packs.get(p.pack_id)
-                asset = p.asset or (packmod.pick_asset(
-                    packmod.list_assets(app.cfg, entry), entry) if entry else None)
-                if asset is None:
-                    n_fail += 1
-                    print(f"[{label}] 失败 {p.name}: 无法确定下载资产")
+    service = getattr(app, "history", None)
+    ctx = service.operation("批量更新资源包与光影") if service is not None else contextlib.nullcontext()
+    try:
+        with ctx as op:
+            for kind in packmod.DIR_NAMES:
+                label = packwiki.KIND_LABELS.get(kind, kind)
+                packmod.reconcile_installed(app.cfg, app.packs, kinds=[kind])
+                if packmod.resolve_pack_dir(app.cfg, kind) is None:
+                    print(f"[{label}] 未设置 {packmod.DIR_NAMES[kind]} 目录，已跳过"
+                          "（请在设置中填写客户端实例目录）")
+                    continue
+                inst = app.packs.installed(kind)
+                entries = [e for e in app.packs.installable(kind) if e["id"] in inst]
+                if not entries:
+                    print(f"[{label}] 没有已安装条目（首次安装请在交互菜单/GUI 里逐项选择）")
                     continue
                 try:
-                    ok, msg = packmod.apply_install(app.cfg, app.packs, entry, asset)
+                    plans = packmod.plan_install(app.cfg, app.packs, entries)
                 except Exception as e:
-                    ok, msg = False, f"安装失败: {e}"
-                if ok:
-                    n_ok += 1
-                    print(f"[{label}] 已安装 {p.name}: {p.detail}")
-                else:
+                    print(f"[{label}] 查询失败: {e}")
                     n_fail += 1
-                    print(f"[{label}] 失败 {p.name}: {msg}")
-            elif p.action == "manual":
-                n_manual += 1
-                print(f"[{label}] 需手动下载 {p.name}: {p.detail}\n"
-                      f"          放入：{packmod.folder_hint(app.cfg, kind)}")
-            elif p.action == "error":
-                n_fail += 1
-                print(f"[{label}] 查询失败 {p.name}: {p.detail}")
+                    if service is not None:
+                        service.event("查询资源包与光影", {"action": "error"},
+                                      item_id=kind, side="client")
+                    continue
+                for p in plans:
+                    if p.action in ("install", "update"):
+                        entry = app.packs.get(p.pack_id)
+                        asset = p.asset or (packmod.pick_asset(
+                            packmod.list_assets(app.cfg, entry), entry) if entry else None)
+                        if asset is None:
+                            n_fail += 1
+                            print(f"[{label}] 失败 {p.name}: 无法确定下载资产")
+                            if service is not None:
+                                service.event("安装资源包与光影", {"action": "error"},
+                                              item_id=p.pack_id, side="client")
+                            continue
+                        before_events = len(op["events"]) if op is not None else 0
+                        try:
+                            ok, msg = packmod.apply_install(app.cfg, app.packs, entry, asset)
+                        except Exception as e:
+                            ok, msg = False, f"安装失败: {e}"
+                        if service is not None and op is not None and len(op["events"]) == before_events:
+                            service.event("安装资源包与光影", (ok, msg),
+                                          item_id=p.pack_id, side="client")
+                        if ok:
+                            n_ok += 1
+                            print(f"[{label}] 已安装 {p.name}: {p.detail}")
+                        else:
+                            n_fail += 1
+                            print(f"[{label}] 失败 {p.name}: {msg}")
+                    elif p.action == "manual":
+                        n_manual += 1
+                        print(f"[{label}] 需手动下载 {p.name}: {p.detail}\n"
+                              f"          放入：{packmod.folder_hint(app.cfg, kind)}")
+                        if service is not None:
+                            service.event("更新资源包与光影", {"action": "manual"},
+                                          item_id=p.pack_id, side="client")
+                    elif p.action == "error":
+                        n_fail += 1
+                        print(f"[{label}] 查询失败 {p.name}: {p.detail}")
+                        if service is not None:
+                            service.event("查询资源包与光影", {"action": "error"},
+                                          item_id=p.pack_id, side="client")
+    except Exception as e:
+        print(f"更新失败: {e}")
+        return 1
     print(f"完成：安装/更新 {n_ok} 个，需手动 {n_manual} 个，失败 {n_fail} 个")
     return 1 if n_fail else 0
 
@@ -1324,8 +1412,16 @@ def run_check(app) -> int:
 def run_update_all(app) -> int:
     """非交互：更新全部。有失败项时返回非0。"""
     print("GTNH mod 全部更新...")
+    service = getattr(app, "history", None)
     try:
-        results = updater.update_all(app.cfg, app.db, app.installed)
+        if service is not None:
+            with service.operation("批量更新 MOD") as op:
+                before_events = len(op["events"])
+                results = updater.update_all(app.cfg, app.db, app.installed)
+                if len(op["events"]) == before_events and results:
+                    service.event("批量更新 MOD", results)
+        else:
+            results = updater.update_all(app.cfg, app.db, app.installed)
     except Exception as e:
         print(f"更新失败: {e}")
         return 1

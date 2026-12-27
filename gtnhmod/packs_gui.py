@@ -592,14 +592,17 @@ class PacksGuiMixin:
         self._run_pack_installs(plans, {}, snapshot=snapshot)
 
     def _change_pack_enabled(self, enabled):
-        self._manage_selected_packs(lambda e: packmod.set_enabled(self.cfg, self.packs, e['kind'], e['id'], enabled))
+        label = '启用资源包与光影' if enabled else '禁用资源包与光影'
+        self._manage_selected_packs(lambda e: packmod.set_enabled(self.cfg, self.packs, e['kind'], e['id'], enabled),
+                                    label=label)
 
     def _toggle_pack_lock(self):
         entries = self._selected_packs()
         lock = any(not self.packs.installed(e['kind']).get(e['id'], {}).get('locked') for e in entries)
-        self._manage_selected_packs(lambda e: packmod.set_locked(self.packs, e['kind'], e['id'], lock))
+        self._manage_selected_packs(lambda e: packmod.set_locked(self.packs, e['kind'], e['id'], lock),
+                                    label='切换资源包更新锁定')
 
-    def _manage_selected_packs(self, action):
+    def _manage_selected_packs(self, action, *, label='管理资源包与光影'):
         if self.busy:
             return
         entries = self._selected_packs()
@@ -607,11 +610,18 @@ class PacksGuiMixin:
             messagebox.showinfo('提示', '请先选择已安装条目')
             return
         errors = []
-        for entry in entries:
-            try:
-                action(entry)
-            except Exception as exc:
-                errors.append(f"{entry.get('name_en')}：{exc}")
+        service = getattr(self, 'history', None)
+        def run_batch():
+            for entry in entries:
+                try:
+                    action(entry)
+                except Exception as exc:
+                    errors.append(f"{entry.get('name_en')}：{exc}")
+        if service is not None:
+            with service.operation(label):
+                run_batch()
+        else:
+            run_batch()
         # 只作废被操作条目的检查结果，其余条目仍可「全部更新」
         self._drop_pack_checks({(e['kind'], e['id']) for e in entries})
         self.refresh_packs()
@@ -632,7 +642,8 @@ class PacksGuiMixin:
             return
         if not messagebox.askyesno('确认卸载', '将备份后卸载以下包及其已匹配副本：\n\n' + '\n'.join(files)):
             return
-        self._manage_selected_packs(lambda e: packmod.uninstall_pack(self.cfg, self.packs, e['kind'], e['id']))
+        self._manage_selected_packs(lambda e: packmod.uninstall_pack(self.cfg, self.packs, e['kind'], e['id']),
+                                    label='卸载资源包与光影')
 
     def reveal_selected_pack(self):
         selected = self._selected_packs()
