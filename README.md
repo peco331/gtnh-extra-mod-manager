@@ -58,7 +58,7 @@ GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10�
 
 ### 资源包与光影
 
-- 自动安装到 `resourcepacks/` 与 `shaderpacks/`（保持 ZIP 压缩），支持 GitHub Releases 与 Modrinth 自动更新，安装前校验包结构。
+自动安装到 `resourcepacks/` 与 `shaderpacks/`（保持 ZIP 压缩），支持 GitHub Releases 与 Modrinth 自动更新，安装前校验包结构。
 
 ### 版本历史与本地改动
 
@@ -73,9 +73,9 @@ GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10�
 | --- | --- |
 | `gtnh-cli.exe` | 启动交互菜单（含版本历史与本地改动入口） |
 | `gtnh-cli.exe --check` | 检查已安装 MOD 更新 |
-| `gtnh-cli.exe --update-all` | 更新全部可更新 MOD（无确认，双端归入同一次历史） |
+| `gtnh-cli.exe --update-all` | 更新全部可更新 MOD（无确认） |
 | `gtnh-cli.exe --packs-check` | 检查已安装资源包与光影更新 |
-| `gtnh-cli.exe --packs-update` | 更新已安装资源包与光影（无确认，合并归入同一次历史） |
+| `gtnh-cli.exe --packs-update` | 更新已安装资源包与光影（无确认） |
 | `gtnh-cli.exe --status` | 查看当前受管摘要、本地改动差异与近期历史 |
 | `gtnh-cli.exe --history` | 输出版本清单摘要与完整操作历史 |
 
@@ -104,7 +104,7 @@ GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10�
 
 ### Wiki 刷新失败或遇到 Cloudflare 验证
 
-打包版内置了 `curl_cffi` 与专用浏览器支持。被拦截时会在专用窗口中打开验证页面，完成验证并保持窗口打开等待同步完成；也可在「设置」中导入浏览器 DevTools 复制的 cURL Cookie，或离线导入本地 wikitext 文件。
+被拦截时会在专用窗口中打开验证页面，完成验证并保持窗口打开等待同步；也可在「设置」中导入浏览器 DevTools 复制的 cURL Cookie，或离线导入本地 wikitext 文件。
 
 ### GitHub API 限流
 
