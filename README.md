@@ -13,18 +13,16 @@
   <img src="docs/images/installed-dark.png" alt="GTNH Mod Manager 主界面" width="920" />
 </p>
 
-GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10）整合包之外自行添加的 MOD、资源包和光影，提供 Windows 图形界面与命令行工具。目录数据来自 GTNH 中文 Wiki 的[可添加 MOD](https://gtnh.huijiwiki.com/wiki/可添加MOD)与[资源包与光影](https://gtnh.huijiwiki.com/wiki/资源包与光影)，也支持登记自定义来源。
-
-本工具只管理额外内容，不安装整合包，也不启动游戏。更新前应先关闭游戏或服务端；核心 MOD 变更需在游戏内实测。
+GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10）整合包之外自行添加的 MOD、资源包和光影，提供 Windows 图形界面与命令行工具。目录来自 GTNH 中文 Wiki 的[可添加 MOD](https://gtnh.huijiwiki.com/wiki/可添加MOD)与[资源包与光影](https://gtnh.huijiwiki.com/wiki/资源包与光影)，也支持登记自定义来源。
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/peco331/gtnh-extra-mod-manager/releases/latest) 下载 `GTNHModManager-v<版本>-win64.zip`（可对照同页 `SHA256SUMS.txt` 核对哈希），解压到可写目录。
-2. 运行 `GTNHModManager.exe` 打开图形界面（命令行工具为 `gtnh-cli.exe`）。
-3. 在「设置」中填写客户端或服务端的 `mods` 目录，也可点击「智能识别实例目录」查找 Prism、MultiMC 或 HMCL 实例路径。只使用单端时只需填写对应一端。
-4. 在「可添加MOD」或「资源包与光影」中选择条目安装。目录内已有的文件会自动扫描；未受管文件可在「未受管MOD」页关联已有条目、登记为自定义源或忽略。
+1. 从 [Releases](https://github.com/peco331/gtnh-extra-mod-manager/releases/latest) 下载 `GTNHModManager-v<版本>-win64.zip` 并解压。
+2. 运行 `GTNHModManager.exe`（命令行工具为 `gtnh-cli.exe`）。
+3. 在「设置」中填写客户端或服务端的 `mods` 目录（可只填一端），或点击「智能识别实例目录」查找 Prism、MultiMC、HMCL 实例。
+4. 在「可添加MOD」或「资源包与光影」中选择条目安装；目录内已有文件会自动扫描，未受管文件可在「未受管MOD」页关联、登记自定义源或忽略。
 
-升级版本时保留程序同级的 `data/` 目录，直接替换 `GTNHModManager.exe` 与 `gtnh-cli.exe`。
+升级时保留程序同级的 `data/` 目录，直接替换两个 exe。
 
 ## 界面
 
@@ -47,33 +45,25 @@ GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10�
 
 ### 更新与选版
 
-- **检查与计划**：「检查更新」只查询已安装、已启用且未锁定的条目，「可更新」标记跨重启保留。「全部更新」和「更新选中」会先列出更新计划表，确认后再下载替换。
-- **状态区分**：查询失败、需手动处理、无法比较版本和未绑定下载源均单独标出，不归为「已最新」。上游版本低于本地时不会自动降级。
+- **检查与计划**：「检查更新」只查询已安装、已启用且未锁定的条目，「可更新」标记跨重启保留。「全部更新」和「更新选中」先列出计划表，确认后再下载替换。
+- **状态区分**：查询失败、需手动处理、无法比较版本和未绑定下载源均单独标出，不归为「已最新」；上游版本低于本地时不会自动降级。
 - **资产筛选**：GitHub 来源默认包含 Pre-release，排除明确标注其他 Minecraft 版本或 Fabric、NeoForge、Quilt 的构建。同一发布包含多个难以区分的 JAR 时会弹出选择窗。
-- **备份与恢复**：更新、删除或卸载前自动将旧文件备份到 `data/backup/`（默认每条目保留 3 份），支持按单端或双端还原。
+- **备份与恢复**：更新、删除或卸载前将旧文件备份到 `data/backup/`（默认每条目保留 3 份），支持按单端或双端还原。
 
 ### Wiki 目录与自定义源
 
-- 「可添加MOD」与「资源包与光影 → 可添加」默认内嵌 GTNH 中文 Wiki 原网页（需要本机已安装 Edge 或 Chrome），在条目上叠加双端安装状态。网页不可用时可切换到「离线目录」。
-- 遇到 Cloudflare 人机验证时，在工具弹出的专用浏览器窗口内完成验证；工具不会读取个人浏览器的数据或 Cookie。
-- 支持添加 GitHub 仓库、本地文件夹和手动维护三类自定义源；CurseForge 等无自动下载接口的来源保留原页面入口，下载放入目录后重新扫描。
+- 「可添加MOD」与「资源包与光影 → 可添加」默认内嵌 GTNH 中文 Wiki 原网页（依赖本机 Edge 或 Chrome），在条目上叠加双端安装状态；网页不可用时可切换到「离线目录」。
+- 遇到 Cloudflare 验证时需在弹出的专用窗口内完成（不共用个人浏览器会话）。
+- 支持添加 GitHub 仓库、本地文件夹和手动维护三类自定义源；CurseForge 等无自动下载接口的来源保留原页面入口。
 
 ### 资源包与光影
 
-- 自动安装到 `resourcepacks/` 与 `shaderpacks/`，ZIP 保持压缩；游戏内是否启用由游戏设置控制。
-- 自动下载支持 GitHub Releases 与 Modrinth。安装前校验压缩包结构（资源包顶层需含 `pack.mcmeta` 或 `assets/`，光影顶层需含 `shaders/`）。
+- 自动安装到 `resourcepacks/` 与 `shaderpacks/`（保持 ZIP 压缩），支持 GitHub Releases 与 Modrinth 自动更新，安装前校验包结构。
 
 ### 版本历史与本地改动
 
-- 「版本历史」页按文件 SHA-256 为受管 MOD、资源包和光影保存基准清单，记录每次受管变更的前后差异与逐项结果。
-- 同一次批量更新或双端操作会归入同一条历史记录。
-- 仅在操作完整成功且文件读取无缺损时生成新方案版本并推进基准。部分失败、文件被占用或无实际改动时如实留痕但不推进基准；目录暂不可用时不误判为本地删除。
-- 本地目录发生外部文件变更时，可在「版本历史」页核对差异后点击「记录当前改动」更新基准。当前仅记录清单与操作历史，单文件恢复通过备份管理完成。
-
-### 外观与列表
-
-- 「设置」页可选「跟随系统」「浅色」「暗色」，标题栏与内嵌 Wiki 网页同步切换。
-- 列表交互与 Windows 资源管理器「详细信息」视图一致：点击表头排序；包括最后一列在内的每列都可拖动调宽，超出时横向滚动；双击分隔线或右键表头适配完整内容；文字截断时悬停显示全文。手动调整过的列宽会自动保存。
+- 按文件 SHA-256 为受管内容保存基准清单，记录每次操作的前后差异与逐项结果；同一次批量更新或双端操作归入同一条记录。
+- 仅在操作完整成功且文件读取无缺损时推进基准；部分失败、文件被占用或目录暂不可用均如实留痕但不推进基准。发生外部改动时，可在「版本历史」页核对后点击「记录当前改动」更新基准（单文件还原通过备份管理完成）。
 
 ## 命令行
 
@@ -104,7 +94,7 @@ GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10�
 | `config.json` | 程序设置（目录路径与外观）及凭据配置（GitHub Token、代理与 Cookie，请勿分享） |
 | `mods_db.json` / `packs_db.json` | Wiki 目录缓存、自定义源与用户绑定 |
 | `installed.json` | 安装记录、远端版本缓存与更新锁定状态 |
-| `history/` | 基准清单与操作历史（不含凭据和本机路径） |
+| `history/` | 基准清单与操作历史 |
 | `backup/` | 旧版本文件备份（默认每条目保留 3 份） |
 | `logs/operations.log` | 操作日志 |
 
@@ -118,7 +108,7 @@ GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10�
 
 ### GitHub API 限流
 
-匿名访问 GitHub API 的限额为 60 次/小时。在「设置」中填写个人 GitHub Token 并点击「保存并测试 GitHub API」可提高限额；检查结果默认缓存 6 小时。
+匿名访问 GitHub API 限额为 60 次/小时。在「设置」中填写个人 GitHub Token 并点击「保存并测试 GitHub API」可提高限额；检查结果默认缓存 6 小时。
 
 ### 已有文件未识别或版本显示未知
 
@@ -126,7 +116,7 @@ GTNH Mod Manager 用于管理 GTNH（GregTech: New Horizons，Minecraft 1.7.10�
 
 ### 更新时提示文件被占用
 
-先关闭 Minecraft 客户端或服务端后重试；已下载文件保留在 `data/cache/`，重试无需重新下载。若新旧 JAR 同时残留，右键该条目选择「清理重复jar」。
+关闭游戏或服务端后重试会复用 `data/cache/` 中的缓存；若新旧 JAR 同时残留，右键选择「清理重复jar」。
 
 ## 从源码运行
 
